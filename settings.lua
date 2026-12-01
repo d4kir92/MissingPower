@@ -208,9 +208,10 @@ function MissingPower:InitSetting()
 		["name"] = "MissingPower",
 		["icon"] = MissingPower:GetAddonIcon(),
 		["dbtab"] = MIPOPC,
-		["vTT"] = {{format("|T%s:16:16:0:0|t Missing|rPower|r", MissingPower:GetAddonIcon()),"v" .. MissingPower:GetVersion()}, {MissingPower:Trans("LID_LEFTCLICK"), MissingPower:Trans("LID_OPENSETTINGS")}, {MissingPower:Trans("LID_RIGHTCLICK"), MissingPower:Trans("LID_HIDEMINIMAPBUTTON")}},
+		["vTT"] = {{format("|T%s:16:16:0:0|t Missing|rPower|r", MissingPower:GetAddonIcon()),"v" .. MissingPower:GetVersion()}, {MissingPower:Trans("LID_LEFTCLICK"), MissingPower:Trans("LID_OPENSETTINGS")}, {MissingPower:Trans("LID_RIGHTCLICK"), MissingPower:Trans("LID_OPENSETTINGS")}, {MissingPower:Trans("LID_SHIFTRIGHTCLICK"), MissingPower:Trans("LID_HIDEMINIMAPBUTTON")}},
 		["funcL"] = function() MissingPower:ToggleSettings() end,
-		["funcR"] = function()
+		["funcR"] = function() MissingPower:ToggleSettings() end,
+		["funcSR"] = function()
 			MissingPower:SV(MIPOPC, "MMBTN", false)
 			MissingPower:MSG("Minimap Button is now hidden.")
 			MissingPower:HideMMBtn("MissingPower")
