@@ -131,6 +131,7 @@ function MissingPower:InitSetting()
 
 	mpset:SuspendLayout()
 	mpset:AddSearch()
+	mpset:AddDiscordFooter("https://discord.gg/ZyES2uX8Tp")
 	AddCategory("GENERAL")
 	AddCheckbox("MMBTN", MissingPower:GetWoWBuild() ~= "RETAIL", function()
 		if MIPOPC["MMBTN"] then
