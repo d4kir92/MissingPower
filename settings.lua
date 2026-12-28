@@ -1,8 +1,8 @@
--- By D4KiR
 local _, MissingPower = ...
 local mpset = nil
-local DEFAULT_WIDTH = 520
-local DEFAULT_HEIGHT = 520
+local DEFAULT_WIDTH = 660
+local DEFAULT_HEIGHT = 500
+local ADDED = "2026-12-28"
 function MissingPower:ToggleSettings()
 	if mpset == nil then return end
 	mpset:Toggle()
@@ -26,23 +26,26 @@ local function SetCollapsed(key, collapsed)
 	end
 end
 
-local function AddCategory(key, level)
+local function AddCategory(key, level, navIcon, navSection)
 	mpset:AddCategory({
 		["label"] = "LID_" .. key,
 		["key"] = key,
 		["search"] = key,
-		["level"] = level
+		["level"] = level,
+		["navIcon"] = navIcon,
+		["navSection"] = navSection
 	})
 end
 
 local function AddCheckbox(key, default, func)
-	mpset:AddCheckbox({
+	return mpset:AddCheckbox({
 		["label"] = "LID_" .. key,
 		["search"] = key,
 		["value"] = MissingPower:GetConfig(key, default),
 		["func"] = function(value)
 			MissingPower:SV(MIPOPC, key, value)
 			if func then func() end
+			mpset:UpdateDependencies()
 		end
 	})
 end
@@ -93,7 +96,7 @@ end
 local function AddColorPicker(key, default, func)
 	if MIPOPC[key .. "_R"] == nil then MissingPower:SetColor(key, default.R, default.G, default.B, default.A) end
 	local r, g, b, a = MissingPower:GetColor(key, "AddColorPicker")
-	mpset:AddColorPicker({
+	return mpset:AddColorPicker({
 		["label"] = "LID_" .. key,
 		["search"] = key,
 		["value"] = {
@@ -113,97 +116,136 @@ function MissingPower:InitSetting()
 	MIPOPC = MIPOPC or {}
 	MissingPower:SetVersion()
 	MissingPower:SetAppendTab(MIPOPC)
+	MissingPower:InitLanguage({
+		["getDB"] = function()
+			MIPOPC = MIPOPC or {}
+			return MIPOPC
+		end
+	})
+	MissingPower:InitAddonDesign({
+		["getDB"] = function()
+			MIPOPC = MIPOPC or {}
+			return MIPOPC
+		end,
+		["default"] = "modern"
+	})
+	local title = format("|T%s:16:16:0:0|t Missing|rPower|r v%s", MissingPower:GetAddonIcon(), MissingPower:GetVersion())
 	mpset = MissingPower:CreateUIWindow({
 		["name"] = "MissingPowerSettings",
 		["pTab"] = {"CENTER"},
-		["width"] = MissingPower:GetConfig("WINDOWWIDTH", DEFAULT_WIDTH),
+		["navigation"] = "pages",
+		["navWidth"] = 192,
+		["design"] = MissingPower:GetDesign(),
+		["width"] = math.max(MissingPower:GetConfig("WINDOWWIDTH", DEFAULT_WIDTH), 580),
 		["height"] = MissingPower:GetConfig("WINDOWHEIGHT", DEFAULT_HEIGHT),
-		["minWidth"] = 360,
-		["minHeight"] = 240,
+		["minWidth"] = 580,
+		["minHeight"] = 300,
 		["onResize"] = function(width, height)
 			MissingPower:SV(MIPOPC, "WINDOWWIDTH", width)
 			MissingPower:SV(MIPOPC, "WINDOWHEIGHT", height)
 		end,
 		["getCollapsed"] = function(key) return GetCollapsed(key) end,
 		["setCollapsed"] = function(key, collapsed) SetCollapsed(key, collapsed) end,
-		["title"] = format("|T%s:16:16:0:0|t Missing|rPower|r v%s", MissingPower:GetAddonIcon(), MissingPower:GetVersion())
+		["title"] = title
+	})
+
+	MIPOPC["WHATSNEW"] = MIPOPC["WHATSNEW"] or {}
+	MissingPower.WhatsNew = MissingPower:CreateUIWhatsNew({
+		["name"] = "MissingPowerWhatsNew",
+		["title"] = title,
+		["db"] = MIPOPC["WHATSNEW"],
+		["since"] = ADDED,
+		["getSettings"] = function() return mpset end
 	})
 
 	mpset:SuspendLayout()
 	mpset:AddSearch()
 	mpset:AddDiscordFooter("https://discord.gg/ZyES2uX8Tp")
-	AddCategory("GENERAL")
-	AddCheckbox("MMBTN", MissingPower:GetWoWBuild() ~= "RETAIL", function()
-		if MIPOPC["MMBTN"] then
-			MissingPower:ShowMMBtn("MissingPower")
-		else
-			MissingPower:HideMMBtn("MissingPower")
-		end
-	end)
-
-	AddCategory("POWERCOST")
+	AddCategory("POWERCOST", 1, "Interface\\Icons\\INV_Potion_76", "LID_NAV_FEATURES")
 	AddCheckbox("showamountcounter", true, function() MissingPower:UpdateUi("showamountcounter") end)
 	AddCheckbox("hideoverlap", true, function() MissingPower:UpdateUi("hideoverlap") end)
 	AddSlider("displayiflowerthanx", 10, 0, 99, 1, 0, function() MissingPower:UpdateUi("lowerthenx") end)
 	AddSlider("poweralpha", 0.7, 0.0, 1.0, 0.02, 2, function() MissingPower:UpdateUi("poweralpha") end)
-	AddCategory("TEXT", 2)
+	AddCategory("TEXT", 1, "Interface\\Icons\\INV_Scroll_03", "LID_NAV_DISPLAY")
 	AddSlider("fontsize", 12, 6, 16, 1, 0, function() MissingPower:UpdateUi("fontsize") end)
 	AddSlider("decimals", 1, 0.0, 2.0, 1, 0, function() MissingPower:UpdateUi("decimals") end)
 	MissingPower:SV(MIPOPC, "fontanchor", tonumber(MissingPower:GetConfig("fontanchor", 0)) or 0)
 	AddDropdown("fontanchor", 0, AnchorChoices(), function() MissingPower:UpdateUi("fontanchor") end)
 	AddSlider("textoffsetx", 1, -100, 100, 1, 0, function() MissingPower:UpdateUi("x") end)
 	AddSlider("textoffsety", 1, -100, 100, 1, 0, function() MissingPower:UpdateUi("y") end)
-	AddCategory("COLORS", 2)
-	AddCheckbox("customcolor", false, function() MissingPower:UpdateUi("customcolor") end)
-	AddColorPicker("CMPCol", {
+	AddCategory("COLORS", 1, "Interface\\Icons\\INV_Misc_Gem_Variety_01", "LID_NAV_APPEARANCE")
+	local customColorCB = AddCheckbox("customcolor", false, function() MissingPower:UpdateUi("customcolor") end)
+	local cmpColor = AddColorPicker("CMPCol", {
 		["R"] = 1,
 		["G"] = 1,
 		["B"] = 1,
 		["A"] = 1
 	}, function() MissingPower:UpdateUi("CMPCol") end)
+	mpset:AddRequirement(cmpColor, customColorCB)
+	mpset:AddDependency(cmpColor, function() return MissingPower:GetConfig("customcolor", false) == true end)
 
 	if MissingPower:GetWoWBuild() == "CLASSIC" or MissingPower:GetWoWBuild() == "TBC" then
-		AddCategory("REGENERATION")
+		AddCategory("REGENERATION", 1, "Interface\\Icons\\Spell_Nature_ManaRegenTotem", "LID_NAV_BARS")
 		AddCategory("FIVESECONDRULE", 2)
-		AddCheckbox("showtickbar", true, function() MissingPower:UpdateUi("showtickbar") end)
-		AddCheckbox("showtickbarbg", true)
-		AddColorPicker("TickbarColor", {
+		local tickBarCB = AddCheckbox("showtickbar", true, function() MissingPower:UpdateUi("showtickbar") end)
+		local tickBarBg = AddCheckbox("showtickbarbg", true)
+		local tickColor = AddColorPicker("TickbarColor", {
 			["R"] = 1,
 			["G"] = 1,
 			["B"] = 1,
 			["A"] = 1
 		})
-
-		AddColorPicker("TickbarBorderColor", {
+		local tickBorderColor = AddColorPicker("TickbarBorderColor", {
 			["R"] = 0,
 			["G"] = 0,
 			["B"] = 0,
 			["A"] = 1
 		})
+		for _, dep in ipairs({tickBarBg, tickColor, tickBorderColor}) do
+			mpset:AddRequirement(dep, tickBarCB)
+			mpset:AddDependency(dep, function() return MissingPower:GetConfig("showtickbar", true) == true end)
+		end
 
 		AddCategory("ENERGYTICKS", 2)
-		AddCheckbox("showenergyticks", true)
-		AddCheckbox("showenergyticksbg", true)
-		AddColorPicker("EnergyTickbarColor", {
+		local energyCB = AddCheckbox("showenergyticks", true)
+		local energyBg = AddCheckbox("showenergyticksbg", true)
+		local energyColor = AddColorPicker("EnergyTickbarColor", {
 			["R"] = 1,
 			["G"] = 1,
 			["B"] = 1,
 			["A"] = 1
 		})
-
-		AddColorPicker("EnergyTickbarBorderColor", {
+		local energyBorderColor = AddColorPicker("EnergyTickbarBorderColor", {
 			["R"] = 0,
 			["G"] = 0,
 			["B"] = 0,
 			["A"] = 1
 		})
+		for _, dep in ipairs({energyBg, energyColor, energyBorderColor}) do
+			mpset:AddRequirement(dep, energyCB)
+			mpset:AddDependency(dep, function() return MissingPower:GetConfig("showenergyticks", true) == true end)
+		end
 
 		AddCategory("HEALTHREGEN", 2)
 		AddCheckbox("showhealthreg", false, function() MissingPower:UpdateUi("showhealthreg") end)
-		AddCategory("SWINGTIMERS")
+		AddCategory("SWINGTIMERS", 1, "Interface\\Icons\\Ability_MeleeDamage", "LID_NAV_COMBAT")
 		AddCheckbox("showswingtimer", false)
 	end
 
+	AddCategory("GENERAL", 1, "Interface\\Icons\\Trade_Engineering", "LID_NAV_ADDON")
+	mpset:AddAddonGeneralSettings({
+		["getDB"] = function()
+			MIPOPC = MIPOPC or {}
+			return MIPOPC
+		end,
+		["designAdded"] = ADDED,
+		["mmBtnName"] = "MissingPower",
+		["mmBtnKey"] = "MMBTN",
+		["compAdded"] = ADDED,
+		["whatsNew"] = MissingPower.WhatsNew,
+		["whatsNewAdded"] = ADDED
+	})
+	mpset:UpdateDependencies()
 	mpset:ResumeLayout()
 	MissingPower:CreateMinimapButton({
 		["name"] = "MissingPower",
@@ -217,9 +259,13 @@ function MissingPower:InitSetting()
 			MissingPower:MSG("Minimap Button is now hidden.")
 			MissingPower:HideMMBtn("MissingPower")
 		end,
-		["dbkey"] = "MMBTN"
+		["dbkey"] = "MMBTN",
+		["addoncompEnabled"] = MIPOPC["ADDONCOMPARTMENT"] ~= false
 	})
 
 	MissingPower:AddSlash("mp", MissingPower.ToggleSettings)
 	MissingPower:AddSlash("MissingPower", MissingPower.ToggleSettings)
+	MissingPower:After(2, function()
+		if not InCombatLockdown() and MissingPower.WhatsNew then MissingPower.WhatsNew:ShowIfNew() end
+	end, "MPWhatsNew")
 end
