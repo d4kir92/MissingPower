@@ -649,6 +649,18 @@ local function BuildNavImpl()
 		return chain
 	end
 
+	local function AppendWalkStep(legs, step, speed)
+		local walkDist = SafeDist(step.from.wx, step.from.wy, step.to.wx, step.to.wy)
+		local isGoal = step.to.type == "goal"
+		if walkDist <= 20 and not isGoal then return end
+		local destLabel = step.to.label or step.to.name or impl.GetMapName(step.to.mapID)
+		local subLegs = impl.BuildGroundLegs(step.from, step.to, speed, destLabel)
+		for _, sub in ipairs(subLegs) do
+			if isGoal and sub.kind == "walk" then sub.isFinal = true end
+			tinsert(legs, sub)
+		end
+	end
+
 	local function CollapseChainToLegs(rawChain, speed)
 		local legs = {}
 		local i = 1
@@ -690,16 +702,7 @@ local function BuildNavImpl()
 					["label"] = firstFrom.name .. " -> " .. lastTo.name,
 				})
 			elseif step.mode == "walk" then
-				local walkDist = SafeDist(step.from.wx, step.from.wy, step.to.wx, step.to.wy)
-				local isGoal = step.to.type == "goal"
-				if walkDist > 20 or isGoal then
-					local destLabel = step.to.label or step.to.name or impl.GetMapName(step.to.mapID)
-					local subLegs = impl.BuildGroundLegs(step.from, step.to, speed, destLabel)
-					for _, sub in ipairs(subLegs) do
-						if isGoal and sub.kind == "walk" then sub.isFinal = true end
-						tinsert(legs, sub)
-					end
-				end
+				AppendWalkStep(legs, step, speed)
 			else
 				local tr = step.meta[3]
 				local eta = step.meta[2] or 90
@@ -994,6 +997,27 @@ local function BuildNavImpl()
 		return changed
 	end
 
+	local function ProcessModernTaxiInfo(info, data, curState, reachState)
+		if type(info) ~= "table" or not CanAccess(info.nodeID, info.state, info.name) then return false, nil end
+		local nodeID = info.nodeID
+		local state = info.state
+		if type(nodeID) ~= "number" or data.nodes[nodeID] == nil then return false, nil end
+		if state == 0 or state == 1 or state == curState or state == reachState then
+			local changed = RecordKnownNode(nodeID, info.name)
+			local curID = (state == 0 or state == curState) and nodeID or nil
+
+			return changed, curID
+		end
+
+		if type(info.name) == "string" and info.name ~= "" and registry.nodeNames[nodeID] ~= info.name then
+			registry.nodeNames[nodeID] = info.name
+
+			return true, nil
+		end
+
+		return false, nil
+	end
+
 	local function ScanModernTaxiMap(player, data)
 		if C_TaxiMap == nil or C_TaxiMap.GetAllTaxiNodes == nil or player == nil or player.mapID == nil or data == nil or data.nodes == nil then
 			return false, nil
@@ -1006,19 +1030,9 @@ local function BuildNavImpl()
 		local curState = Enum ~= nil and Enum.FlightPathState ~= nil and Enum.FlightPathState.Current or 0
 		local reachState = Enum ~= nil and Enum.FlightPathState ~= nil and Enum.FlightPathState.Reachable or 1
 		for _, info in ipairs(list) do
-			if type(info) == "table" and CanAccess(info.nodeID, info.state, info.name) then
-				local nodeID = info.nodeID
-				local state = info.state
-				if type(nodeID) == "number" and data.nodes[nodeID] ~= nil then
-					if state == 0 or state == 1 or state == curState or state == reachState then
-						if RecordKnownNode(nodeID, info.name) then changed = true end
-						if state == 0 or state == curState then currentNodeID = nodeID end
-					elseif type(info.name) == "string" and info.name ~= "" and registry.nodeNames[nodeID] ~= info.name then
-						registry.nodeNames[nodeID] = info.name
-						changed = true
-					end
-				end
-			end
+			local didChange, curID = ProcessModernTaxiInfo(info, data, curState, reachState)
+			if didChange then changed = true end
+			if curID ~= nil then currentNodeID = curID end
 		end
 
 		return changed, currentNodeID
@@ -1041,30 +1055,41 @@ local function BuildNavImpl()
 		return bestID
 	end
 
+	local function ProcessClassicTaxiSlot(i, player, data, continentID, playerBit, slotByNode, currentNodeID)
+		local okT, nType = pcall(TaxiNodeGetType, i)
+		if not okT or type(nType) ~= "string" or IsSecret(nType) then return false, currentNodeID end
+		local nodeID, rawName = impl.MatchTaxiSlotToNode(i, continentID, playerBit)
+		if nodeID == nil and currentNodeID == nil and nType == "CURRENT" then
+			nodeID = FindNearestNodeForPlayer(player, data, continentID, playerBit)
+		end
+
+		if nodeID == nil then return false, currentNodeID end
+		slotByNode[nodeID] = i
+		if nType == "CURRENT" or nType == "REACHABLE" then
+			local changed = RecordKnownNode(nodeID, rawName)
+			if nType == "CURRENT" then currentNodeID = nodeID end
+
+			return changed, currentNodeID
+		end
+
+		if type(rawName) == "string" and rawName ~= "" and registry.nodeNames[nodeID] ~= rawName then
+			registry.nodeNames[nodeID] = rawName
+
+			return true, currentNodeID
+		end
+
+		return false, currentNodeID
+	end
+
 	local function ScanClassicTaxiSlots(player, data, continentID, playerBit, slotByNode, currentNodeID)
 		if NumTaxiNodes == nil or TaxiNodeGetType == nil then return false, currentNodeID end
 		local okN, count = pcall(NumTaxiNodes)
 		if not okN or type(count) ~= "number" or IsSecret(count) or count <= 0 then return false, currentNodeID end
 		local changed = false
 		for i = 1, count do
-			local okT, nType = pcall(TaxiNodeGetType, i)
-			if okT and type(nType) == "string" and not IsSecret(nType) then
-				local nodeID, rawName = impl.MatchTaxiSlotToNode(i, continentID, playerBit)
-				if nodeID == nil and currentNodeID == nil and nType == "CURRENT" then
-					nodeID = FindNearestNodeForPlayer(player, data, continentID, playerBit)
-				end
-
-				if nodeID ~= nil then
-					slotByNode[nodeID] = i
-					if nType == "CURRENT" or nType == "REACHABLE" then
-						if RecordKnownNode(nodeID, rawName) then changed = true end
-						if nType == "CURRENT" then currentNodeID = nodeID end
-					elseif type(rawName) == "string" and rawName ~= "" and registry.nodeNames[nodeID] ~= rawName then
-						registry.nodeNames[nodeID] = rawName
-						changed = true
-					end
-				end
-			end
+			local didChange, nextID = ProcessClassicTaxiSlot(i, player, data, continentID, playerBit, slotByNode, currentNodeID)
+			if didChange then changed = true end
+			currentNodeID = nextID
 		end
 
 		return changed, currentNodeID

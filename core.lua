@@ -748,14 +748,17 @@ local function SyncOverlayStrataAndLevels(ABTN, OOM, counter, showOOM)
 	end
 end
 
-local function ApplyButtonCostColor(costs)
-	local typ = costs[1].type
+local function GetPowerTypeColor(typ, fallbackR, fallbackG, fallbackB)
 	local pbc = PowerBarColor and PowerBarColor[typ] or nil
 	if pbc ~= nil then
 		return MissingPower:MathC(pbc.r or 1.0, 0.3, 1.0), MissingPower:MathC(pbc.g or 1.0, 0.3, 1.0), MissingPower:MathC(pbc.b or 1.0, 0.3, 1.0)
 	end
 
-	return 1.0, 1.0, 1.0
+	return fallbackR, fallbackG, fallbackB
+end
+
+local function ApplyButtonCostColor(costs)
+	return GetPowerTypeColor(costs[1].type, 1.0, 1.0, 1.0)
 end
 
 local function ResolveButtonSpell(ab)
@@ -835,14 +838,13 @@ local function RefreshActiveButtons()
 	MIPOActionButtons = {}
 	for btnname, ab in pairs(ActionButtons) do
 		local resolvedId, at = ResolveButtonSpell(ab)
-		if resolvedId ~= nil and resolvedId == ab._lastResolvedId and at == ab._lastAt and ab.cachedCosts ~= nil then
-			MIPOActionButtons[btnname] = ab
-		else
-			ab._lastResolvedId = resolvedId
-			ab._lastAt = at
-			local spellId = nil
-			local name = nil
-			if resolvedId ~= nil and (at == "spell" or at == "macro") then
+		local spellId = nil
+		local name = nil
+		if resolvedId ~= nil and (at == "spell" or at == "macro") then
+			if resolvedId == ab._lastResolvedId and at == ab._lastAt and ab.cachedSpellId ~= nil then
+				spellId = ab.cachedSpellId
+				name = ab.cachedName
+			else
 				local okInfo, sName, _, _, _, _, _, sId = pcall(MissingPower.GetSpellInfo, MissingPower, resolvedId)
 				if okInfo and CanAccess2(sName, sId) then
 					name = sName
@@ -851,35 +853,40 @@ local function RefreshActiveButtons()
 					spellId = GetSafeNumber(resolvedId)
 				end
 			end
+		end
 
-			local cachedCosts = nil
-			local usedFallback = false
-			if (name or spellId) and (at == "spell" or at == "macro") then
-				cachedCosts, usedFallback = ReadPlainSpellCosts(spellId)
-			end
+		ab._lastResolvedId = resolvedId
+		ab._lastAt = at
+		local cachedCosts = nil
+		local usedFallback = false
+		if (name or spellId) and (at == "spell" or at == "macro") then
+			cachedCosts, usedFallback = ReadPlainSpellCosts(spellId)
+		end
 
-			if usedFallback then
+		if usedFallback then
+			hasPendingSpells = true
+		end
+
+		if cachedCosts ~= nil then
+			local r, g, b = ApplyButtonCostColor(cachedCosts)
+			ab.cachedAt = at
+			ab.cachedName = name
+			ab.cachedSpellId = spellId
+			ab.cachedCosts = cachedCosts
+			ab.cachedR = r
+			ab.cachedG = g
+			ab.cachedB = b
+			MIPOActionButtons[btnname] = ab
+		else
+			ab.cachedCosts = nil
+			ab.cachedSpellId = nil
+			ab.cachedName = nil
+			if resolvedId ~= nil and (at == "spell" or at == "macro") then
 				hasPendingSpells = true
 			end
 
-			if cachedCosts ~= nil then
-				local r, g, b = ApplyButtonCostColor(cachedCosts)
-				ab.cachedAt = at
-				ab.cachedSpellId = spellId
-				ab.cachedCosts = cachedCosts
-				ab.cachedR = r
-				ab.cachedG = g
-				ab.cachedB = b
-				MIPOActionButtons[btnname] = ab
-			else
-				ab.cachedCosts = nil
-				if resolvedId ~= nil and (at == "spell" or at == "macro") then
-					hasPendingSpells = true
-				end
-
-				MissingPower:HideOOM(btnname, "No Costs")
-				HideCounter(ab)
-			end
+			MissingPower:HideOOM(btnname, "No Costs")
+			HideCounter(ab)
 		end
 	end
 end
@@ -1078,22 +1085,6 @@ function MissingPower:ShowOOM(init, from)
 				ab.lastCounterAlpha = nil
 			end
 
-			local wantR, wantG, wantB, wantA
-			if customcolor then
-				wantR, wantG, wantB, wantA = CMPColR, CMPColG, CMPColB, CMPColA
-			else
-				wantR, wantG, wantB, wantA = ab.cachedR, ab.cachedG, ab.cachedB, 0.9
-			end
-
-			if ab.lastColorR ~= wantR or ab.lastColorG ~= wantG or ab.lastColorB ~= wantB or ab.lastColorA ~= wantA then
-				ab.lastColorR = wantR
-				ab.lastColorG = wantG
-				ab.lastColorB = wantB
-				ab.lastColorA = wantA
-				counter.text:SetTextColor(wantR, wantG, wantB, wantA)
-				MissingPower:SetOOMColor(OOM, wantR, wantG, wantB)
-			end
-
 			if not counter.text._pointSet then
 				counter.text._pointSet = true
 				counter.text:SetSize(ab.cachedWidth, ab.cachedWidth)
@@ -1103,7 +1094,26 @@ function MissingPower:ShowOOM(init, from)
 
 			local costs = ab.cachedCosts
 			if costs ~= nil and costs[1] ~= nil then
-				local cost, _, currentPower = ResolveActiveCost(costs, playerPowerType)
+				local cost, activeTyp, currentPower = ResolveActiveCost(costs, playerPowerType)
+				local wantR, wantG, wantB, wantA
+				if customcolor then
+					wantR, wantG, wantB, wantA = CMPColR, CMPColG, CMPColB, CMPColA
+				elseif activeTyp ~= costs[1].type then
+					wantR, wantG, wantB = GetPowerTypeColor(activeTyp, ab.cachedR, ab.cachedG, ab.cachedB)
+					wantA = 0.9
+				else
+					wantR, wantG, wantB, wantA = ab.cachedR, ab.cachedG, ab.cachedB, 0.9
+				end
+
+				if ab.lastColorR ~= wantR or ab.lastColorG ~= wantG or ab.lastColorB ~= wantB or ab.lastColorA ~= wantA then
+					ab.lastColorR = wantR
+					ab.lastColorG = wantG
+					ab.lastColorB = wantB
+					ab.lastColorA = wantA
+					counter.text:SetTextColor(wantR, wantG, wantB, wantA)
+					MissingPower:SetOOMColor(OOM, wantR, wantG, wantB)
+				end
+
 				if not CanAccess(currentPower) then
 					RenderSecretButton(ab, ABTN, OOM, counter, currentPower, cost, cfg, wantR, wantG, wantB, wantA)
 				else
@@ -1203,7 +1213,7 @@ MissingPower:RegisterEvent(frame2, "UNIT_POWER_UPDATE", "player")
 local lastPowerRender = 0
 local POWER_RENDER_INTERVAL = 0.05
 local function OnEvent2(self, event, unit, powertype, ...)
-	if event == "UNIT_POWER_UPDATE" and unit == "player" and ready then
+	if event == "UNIT_POWER_UPDATE" and CanAccess(unit) and unit == "player" and ready then
 		local now = GetTime()
 		if now - lastPowerRender >= POWER_RENDER_INTERVAL then
 			lastPowerRender = now
