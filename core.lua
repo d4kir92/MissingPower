@@ -11,9 +11,12 @@ local MIPOActionButtons = {}
 local buttonMeta = {}
 local hookedBtns = {}
 local spellCostCache = {}
+local knownMaxPower = {}
+local valueCurveCache = {}
+local alphaCurveCache = {}
 local color = {}
-color.r = 0.3
-color.g = 0.3
+color.r = 0.45
+color.g = 0.78
 color.b = 1.0
 color.a = 1
 local _ActionButton_GetPagedID = getglobal("ActionButton_GetPagedID")
@@ -85,6 +88,110 @@ local function GetPersistentCostCache()
 	end
 
 	return MIPOPC["COSTCACHE"]
+end
+
+local function GetPersistentMaxPowerCache()
+	if type(MIPOPC) ~= "table" then return nil end
+	if type(MIPOPC["MAXPOWERCACHE"]) ~= "table" then
+		MIPOPC["MAXPOWERCACHE"] = {}
+	end
+
+	return MIPOPC["MAXPOWERCACHE"]
+end
+
+local function GetKnownMaxPower(typ)
+	local ptyp = GetSafeNumber(typ)
+	if not ptyp then return nil end
+	if UnitPowerMax then
+		local ok, rawMax = pcall(UnitPowerMax, "player", ptyp)
+		local plainMax = ok and GetSafeNumber(rawMax) or nil
+		if plainMax and plainMax > 0 then
+			knownMaxPower[ptyp] = plainMax
+			local persist = GetPersistentMaxPowerCache()
+			if persist and persist[ptyp] ~= plainMax then
+				persist[ptyp] = plainMax
+			end
+
+			return plainMax
+		end
+	end
+
+	local cached = knownMaxPower[ptyp]
+	if type(cached) == "number" and cached > 0 then
+		return cached
+	end
+
+	local persist = GetPersistentMaxPowerCache()
+	if persist then
+		local saved = GetSafeNumber(persist[ptyp])
+		if saved and saved > 0 then
+			knownMaxPower[ptyp] = saved
+
+			return saved
+		end
+	end
+
+	return nil
+end
+
+local function HasCurveApi()
+	return UnitPowerPercent ~= nil and C_CurveUtil ~= nil and C_CurveUtil.CreateCurve ~= nil and Enum ~= nil and Enum.LuaCurveType ~= nil and Enum.LuaCurveType.Linear ~= nil and Enum.LuaCurveType.Step ~= nil
+end
+
+local function GetSecretValueCurve(maxCasts)
+	local key = string.format("%.6f", maxCasts)
+	local curve = valueCurveCache[key]
+	if curve == nil then
+		curve = C_CurveUtil.CreateCurve()
+		curve:SetType(Enum.LuaCurveType.Linear)
+		curve:AddPoint(0, 0)
+		curve:AddPoint(1, maxCasts)
+		valueCurveCache[key] = curve
+	end
+
+	return curve
+end
+
+local function GetSecretAlphaCurve(maxPower, cost, decimals, displayLimit)
+	local limit = tonumber(displayLimit) or 0
+	local key = maxPower .. ":" .. cost .. ":" .. decimals .. ":" .. limit
+	local curve = alphaCurveCache[key]
+	if curve == nil then
+		local minCasts = decimals >= 2 and 0.005 or 0.05
+		local minFrac = (minCasts * cost) / maxPower
+		local maxFrac = nil
+		if limit > 0 then
+			maxFrac = (limit * cost) / maxPower
+		end
+
+		curve = C_CurveUtil.CreateCurve()
+		curve:SetType(Enum.LuaCurveType.Step)
+		curve:AddPoint(0, 0)
+		if minFrac < 1 and (maxFrac == nil or maxFrac > minFrac) then
+			curve:AddPoint(minFrac, 1)
+			if maxFrac ~= nil and maxFrac < 1 then
+				curve:AddPoint(maxFrac, 0)
+			end
+		end
+
+		alphaCurveCache[key] = curve
+	end
+
+	return curve
+end
+
+local function ApplyTextStyle(fs, fontsize)
+	if fs._mpFont ~= fontsize then
+		fs._mpFont = fontsize
+		fs:SetFont(STANDARD_TEXT_FONT, fontsize, "OUTLINE")
+		if fs.SetShadowColor then
+			fs:SetShadowColor(0, 0, 0, 1)
+		end
+
+		if fs.SetShadowOffset then
+			fs:SetShadowOffset(1, -1)
+		end
+	end
 end
 
 local function CopyCostList(list)
@@ -339,10 +446,7 @@ local function UpdateSecretCounter(ab, counter, ABTN, currentPower, cost, cfg, w
 	for k = 1, maxTier do
 		local tier = EnsureSecretTier(box, k)
 		local fs = tier.text
-		if fs._mpFont ~= fontsize then
-			fs._mpFont = fontsize
-			fs:SetFont(STANDARD_TEXT_FONT, fontsize, "OUTLINE")
-		end
+		ApplyTextStyle(fs, fontsize)
 
 		if fs._mpR ~= wantR or fs._mpG ~= wantG or fs._mpB ~= wantB or fs._mpA ~= wantA then
 			fs._mpR = wantR
@@ -521,9 +625,9 @@ function MissingPower:CreateOOM(obtn, name, nr)
 		OOMAmountCounter:SetAllPoints(obtn)
 		OOMAmountCounter:EnableMouse(false)
 		OOMAmountCounter.text = OOMAmountCounter:CreateFontString(nil, "OVERLAY")
-		OOMAmountCounter.text:SetFont(STANDARD_TEXT_FONT, tonumber(MissingPower:GetConfig("fontsize", 12)), "OUTLINE")
+		ApplyTextStyle(OOMAmountCounter.text, tonumber(MissingPower:GetConfig("fontsize", 12)))
 		OOMAmountCounter.text:SetText("")
-		OOMAmountCounter.text:SetTextColor(1, 1, 1, 0.9)
+		OOMAmountCounter.text:SetTextColor(1, 1, 1, 1)
 		OOMAmountCounter.text:SetPoint("CENTER", obtn, "CENTER", 0, 0)
 		OOMAmountCounter:SetFrameStrata("BACKGROUND")
 		OOMAmountCounter.OldHide = OOMAmountCounter.OldHide or OOMAmountCounter.Hide
@@ -536,7 +640,7 @@ function MissingPower:CreateOOM(obtn, name, nr)
 		OOMAmountCounter.OldShow = OOMAmountCounter.OldShow or OOMAmountCounter.Show
 		OOMAmountCounter.Show = function(sel, forced)
 			if forced == true then
-				sel:SetAlpha(0.9)
+				sel:SetAlpha(1)
 			end
 		end
 
@@ -748,17 +852,28 @@ local function SyncOverlayStrataAndLevels(ABTN, OOM, counter, showOOM)
 	end
 end
 
-local function GetPowerTypeColor(typ, fallbackR, fallbackG, fallbackB)
-	local pbc = PowerBarColor and PowerBarColor[typ] or nil
-	if pbc ~= nil then
-		return MissingPower:MathC(pbc.r or 1.0, 0.3, 1.0), MissingPower:MathC(pbc.g or 1.0, 0.3, 1.0), MissingPower:MathC(pbc.b or 1.0, 0.3, 1.0)
+local function GetPowerTypeColor(typ, cfg, fallbackR, fallbackG, fallbackB)
+	local pColors = cfg and cfg.powerColors or nil
+	local entry = pColors and pColors[typ] or nil
+	if entry ~= nil then
+		return entry.r, entry.g, entry.b, entry.a or 1
 	end
 
-	return fallbackR, fallbackG, fallbackB
+	local dr, dg, db, da = MissingPower:GetPowerColorDefault(typ)
+	if dr ~= nil then
+		return dr, dg, db, da or 1
+	end
+
+	local pbc = PowerBarColor and PowerBarColor[typ] or nil
+	if pbc ~= nil then
+		return MissingPower:MathC(pbc.r or 1.0, 0.35, 1.0), MissingPower:MathC(pbc.g or 1.0, 0.35, 1.0), MissingPower:MathC(pbc.b or 1.0, 0.35, 1.0), 1
+	end
+
+	return fallbackR, fallbackG, fallbackB, 1
 end
 
 local function ApplyButtonCostColor(costs)
-	return GetPowerTypeColor(costs[1].type, 1.0, 1.0, 1.0)
+	return GetPowerTypeColor(costs[1].type, nil, 1.0, 1.0, 1.0)
 end
 
 local function ResolveButtonSpell(ab)
@@ -962,19 +1077,58 @@ local function RenderPlainButton(btnname, ab, ABTN, OOM, counter, currentPower, 
 	end
 end
 
-local function RenderSecretButton(ab, ABTN, OOM, counter, currentPower, cost, cfg, wantR, wantG, wantB, wantA)
-	if ab.lastText ~= "" then
-		ab.lastText = ""
-		counter.text:SetText("")
+local function TryRenderSecretCurveCounter(ab, counter, activeTyp, cost, cfg)
+	local decimals = cfg.decimals or 0
+	if decimals <= 0 or not HasCurveApi() then return false end
+	local maxPower = GetKnownMaxPower(activeTyp)
+	if not maxPower or maxPower <= 0 then return false end
+	HideSecretBox(counter)
+	if not cfg.showamountcounter then
+		if ab.lastText ~= "" then
+			ab.lastText = ""
+			counter.text:SetText("")
+		end
+
+		if ab.lastCounterAlpha ~= 0 then
+			ab.lastCounterAlpha = 0
+			counter:SetAlpha(0)
+		end
+
+		return true
 	end
 
-	local wantCounterAlpha = cfg.showamountcounter and 1 or 0
-	if ab.lastCounterAlpha ~= wantCounterAlpha then
-		ab.lastCounterAlpha = wantCounterAlpha
-		counter:SetAlpha(wantCounterAlpha)
+	local valueCurve = GetSecretValueCurve(maxPower / cost)
+	local alphaCurve = GetSecretAlphaCurve(maxPower, cost, decimals, cfg.displayiflowerthanx)
+	local okVal, secretCasts = pcall(UnitPowerPercent, "player", activeTyp, false, valueCurve)
+	local okAlpha, secretAlpha = pcall(UnitPowerPercent, "player", activeTyp, false, alphaCurve)
+	if not okVal or not okAlpha then return false end
+	local fmt = decimals >= 2 and "%.2f" or "%.1f"
+	local okFmt, formatted = pcall(string.format, fmt, secretCasts)
+	if not okFmt then return false end
+	ab.lastText = nil
+	ab.lastCounterAlpha = nil
+	counter.text:SetText(formatted)
+	counter:SetAlpha(secretAlpha)
+
+	return true
+end
+
+local function RenderSecretButton(ab, ABTN, OOM, counter, currentPower, cost, activeTyp, cfg, wantR, wantG, wantB, wantA)
+	if not TryRenderSecretCurveCounter(ab, counter, activeTyp, cost, cfg) then
+		if ab.lastText ~= "" then
+			ab.lastText = ""
+			counter.text:SetText("")
+		end
+
+		local wantCounterAlpha = cfg.showamountcounter and 1 or 0
+		if ab.lastCounterAlpha ~= wantCounterAlpha then
+			ab.lastCounterAlpha = wantCounterAlpha
+			counter:SetAlpha(wantCounterAlpha)
+		end
+
+		UpdateSecretCounter(ab, counter, ABTN, currentPower, cost, cfg, wantR, wantG, wantB, wantA)
 	end
 
-	UpdateSecretCounter(ab, counter, ABTN, currentPower, cost, cfg, wantR, wantG, wantB, wantA)
 	SetOOMSecretMode(OOM, true)
 	if not ab.lastVisible then
 		ab.lastVisible = true
@@ -1072,10 +1226,7 @@ function MissingPower:ShowOOM(init, from)
 				ab.cachedHeight = h or 36
 			end
 
-			if counter.text.fs ~= fontsize then
-				counter.text.fs = fontsize
-				counter.text:SetFont(STANDARD_TEXT_FONT, fontsize, "OUTLINE")
-			end
+			ApplyTextStyle(counter.text, fontsize)
 
 			if not counter._pointSet then
 				counter._pointSet = true
@@ -1098,11 +1249,8 @@ function MissingPower:ShowOOM(init, from)
 				local wantR, wantG, wantB, wantA
 				if customcolor then
 					wantR, wantG, wantB, wantA = CMPColR, CMPColG, CMPColB, CMPColA
-				elseif activeTyp ~= costs[1].type then
-					wantR, wantG, wantB = GetPowerTypeColor(activeTyp, ab.cachedR, ab.cachedG, ab.cachedB)
-					wantA = 0.9
 				else
-					wantR, wantG, wantB, wantA = ab.cachedR, ab.cachedG, ab.cachedB, 0.9
+					wantR, wantG, wantB, wantA = GetPowerTypeColor(activeTyp, cfg, ab.cachedR, ab.cachedG, ab.cachedB)
 				end
 
 				if ab.lastColorR ~= wantR or ab.lastColorG ~= wantG or ab.lastColorB ~= wantB or ab.lastColorA ~= wantA then
@@ -1115,8 +1263,9 @@ function MissingPower:ShowOOM(init, from)
 				end
 
 				if not CanAccess(currentPower) then
-					RenderSecretButton(ab, ABTN, OOM, counter, currentPower, cost, cfg, wantR, wantG, wantB, wantA)
+					RenderSecretButton(ab, ABTN, OOM, counter, currentPower, cost, activeTyp, cfg, wantR, wantG, wantB, wantA)
 				else
+					GetKnownMaxPower(activeTyp)
 					RenderPlainButton(btnname, ab, ABTN, OOM, counter, currentPower, cost, cfg, wantR, wantG, wantB, wantA)
 				end
 			end
@@ -1136,6 +1285,7 @@ MissingPower:RegisterEvent(frame, "ACTIONBAR_SLOT_CHANGED")
 MissingPower:RegisterEvent(frame, "PLAYER_GAINS_VEHICLE_DATA", "player")
 MissingPower:RegisterEvent(frame, "PLAYER_REGEN_ENABLED")
 MissingPower:RegisterEvent(frame, "PLAYER_REGEN_DISABLED")
+MissingPower:RegisterEvent(frame, "UNIT_MAXPOWER", "player")
 if MissingPower:GetWoWBuild() ~= "TBC" then
 	MissingPower:RegisterEvent(frame, "UPDATE_SHAPESHIFT_FORM")
 end

@@ -3,6 +3,7 @@ local mpset = nil
 local DEFAULT_WIDTH = 660
 local DEFAULT_HEIGHT = 500
 local ADDED = "2026-12-28"
+local ADDED_COLORS = "2026-12-29"
 function MissingPower:ToggleSettings()
 	if mpset == nil then return end
 	mpset:Toggle()
@@ -93,12 +94,13 @@ local function AnchorChoices()
 	return choices
 end
 
-local function AddColorPicker(key, default, func)
+local function AddColorPicker(key, default, func, added)
 	if MIPOPC[key .. "_R"] == nil then MissingPower:SetColor(key, default.R, default.G, default.B, default.A) end
 	local r, g, b, a = MissingPower:GetColor(key, "AddColorPicker")
 	return mpset:AddColorPicker({
 		["label"] = "LID_" .. key,
 		["search"] = key,
+		["added"] = added,
 		["value"] = {
 			["r"] = r,
 			["g"] = g,
@@ -183,6 +185,59 @@ function MissingPower:InitSetting()
 	}, function() MissingPower:UpdateUi("CMPCol") end)
 	mpset:AddRequirement(cmpColor, customColorCB)
 	mpset:AddDependency(cmpColor, function() return MissingPower:GetConfig("customcolor", false) == true end)
+
+	AddCategory("POWERTYPECOLORS", 2)
+	local powerDefs = MissingPower:GetPowerColorDefs()
+	local powerPickers = {}
+	for i = 1, #powerDefs do
+		local def = powerDefs[i]
+		if MIPOPC[def.key .. "_R"] == nil then
+			MissingPower:SetColor(def.key, def.r, def.g, def.b, def.a)
+		end
+
+		local pr, pg, pb, pa = MissingPower:GetColor(def.key, def.key)
+		local picker = mpset:AddColorPicker({
+			["label"] = def.label,
+			["search"] = def.key,
+			["added"] = ADDED_COLORS,
+			["value"] = {
+				["r"] = pr,
+				["g"] = pg,
+				["b"] = pb,
+				["a"] = pa
+			},
+			["func"] = function(newR, newG, newB, newA)
+				MissingPower:SetColor(def.key, newR, newG, newB, newA)
+				MissingPower:UpdateUi(def.key)
+			end
+		})
+		mpset:AddDependency(picker, function() return MissingPower:GetConfig("customcolor", false) ~= true end)
+		powerPickers[i] = {
+			def = def,
+			picker = picker
+		}
+	end
+
+	local resetRow = mpset:AddActionRow({
+		["search"] = "RESETCOLORS",
+		["added"] = ADDED_COLORS,
+		["buttons"] = {
+			{
+				["label"] = "LID_RESETCOLORS",
+				["func"] = function()
+					for i = 1, #powerPickers do
+						local entry = powerPickers[i]
+						local def = entry.def
+						MissingPower:SetColor(def.key, def.r, def.g, def.b, def.a)
+						entry.picker:SetValue(def.r, def.g, def.b, def.a)
+					end
+
+					MissingPower:UpdateUi("RESETCOLORS")
+				end
+			}
+		}
+	})
+	mpset:AddDependency(resetRow, function() return MissingPower:GetConfig("customcolor", false) ~= true end)
 
 	if MissingPower:GetWoWBuild() == "CLASSIC" or MissingPower:GetWoWBuild() == "TBC" then
 		AddCategory("REGENERATION", 1, "Interface\\Icons\\Spell_Nature_ManaRegenTotem", "LID_NAV_BARS")
